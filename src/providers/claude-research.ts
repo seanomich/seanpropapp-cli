@@ -88,12 +88,14 @@ export interface ResearchParseState {
     inputTokens: number;
     model?: string;
   } | null;
+  /** The model the run was started with. */
+  requested?: string;
 }
 
-export function newResearchParseState(): ResearchParseState {
+export function newResearchParseState(requested?: string): ResearchParseState {
   // Index 0 is reserved for nothing in particular; blocks are numbered in the
   // order they are emitted, as the Messages API does.
-  return { index: 0, calls: new Map(), final: null };
+  return { index: 0, calls: new Map(), final: null, requested };
 }
 
 /**
@@ -198,7 +200,7 @@ export function translateResearchEvent(
       isError: e.is_error === true,
       outputTokens: total?.output ?? e.usage?.output_tokens ?? 0,
       inputTokens: total?.input ?? e.usage?.input_tokens ?? 0,
-      model: mainModel(e.modelUsage),
+      model: mainModel(e.modelUsage, state.requested),
     };
   }
   return out;
@@ -230,20 +232,26 @@ export function totalUsage(modelUsage: unknown): { input: number; output: number
 }
 
 /**
- * The model that wrote the answer: the one with the most output in `modelUsage`,
- * which also lists small helper models Claude Code uses on the side (#29).
+ * The model that wrote the answer, from `modelUsage` (#29). Claude Code also lists
+ * the helper models it used, and on a research run the page-reading helper can write
+ * more than the answer, so the requested model wins when it is there at all. Only
+ * when it is not did something else answer: then it is the one with most output.
  */
-export function mainModel(modelUsage: unknown): string | undefined {
+export function mainModel(modelUsage: unknown, requested = ""): string | undefined {
   if (!modelUsage || typeof modelUsage !== "object") return undefined;
   let best: { id: string; out: number } | undefined;
+  let asked: typeof best;
   for (const [key, m] of Object.entries(modelUsage as Record<string, unknown>)) {
     const u = m as { outputTokens?: unknown; canonicalModel?: unknown } | null;
     const out = typeof u?.outputTokens === "number" ? u.outputTokens : 0;
     // The key can carry a context-window suffix ("claude-opus-5-5[1m]").
     const id = typeof u?.canonicalModel === "string" ? u.canonicalModel : key.replace(/\[.*$/, "");
     if (!best || out > best.out) best = { id, out };
+    // An alias ("opus") or a full id, against the key or its canonical form.
+    const isAsked = requested !== "" && (key.includes(requested) || requested.startsWith(id));
+    if (isAsked && (!asked || out > asked.out)) asked = { id, out };
   }
-  return best?.id;
+  return (asked ?? best)?.id;
 }
 
 /** What one `claude --print --output-format json` run reported. */
@@ -267,7 +275,7 @@ export interface PlainResult {
  * it did before. Some CLI versions print an array of events; the result is
  * taken from it.
  */
-export function parsePlainResult(stdout: string): PlainResult | null {
+export function parsePlainResult(stdout: string, requested?: string): PlainResult | null {
   const trimmed = stdout.trim();
   if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return null;
   let parsed: unknown;
@@ -291,7 +299,7 @@ export function parsePlainResult(stdout: string): PlainResult | null {
   const total = totalUsage(e.modelUsage);
   const num = (v: unknown) => (typeof v === "number" ? v : 0);
   return {
-    model: mainModel(e.modelUsage),
+    model: mainModel(e.modelUsage, requested),
     text: e.result,
     isError: e.is_error === true,
     // As on the research path: `modelUsage` is the run's real total (it counts

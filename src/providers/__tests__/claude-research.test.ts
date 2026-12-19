@@ -361,6 +361,11 @@ describe("mainModel (#29)", () => {
       }),
     ).toBe("claude-opus-5-5");
     expect(mainModel({ opus: { outputTokens: 1, canonicalModel: "claude-opus-5-5" } })).toBe("claude-opus-5-5");
+    // A research run: the page reader wrote more than the answer.
+    const research = { "claude-haiku-5-5": { outputTokens: 9000 }, "claude-opus-5-5": { outputTokens: 2000 } };
+    expect(mainModel(research, "claude-opus-5-5")).toBe("claude-opus-5-5");
+    expect(mainModel(research, "opus")).toBe("claude-opus-5-5");
+    expect(mainModel(research, "claude-fable-5-2")).toBe("claude-haiku-5-5");
     expect(mainModel(undefined)).toBeUndefined();
     expect(mainModel({})).toBeUndefined();
   });
