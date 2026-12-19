@@ -15,7 +15,7 @@ All notable changes to this CLI are recorded here. The format is loosely Keep a 
 
 - **A Codex failure now says why.** Codex reports a refused model on stdout and leaves stderr with "Reading prompt from stdin...", which is what the app used to show.
 
-Verified against the real `codex` binary (codex-cli 0.144.4).
+Verified against the real `codex` binary: codex-cli 0.144.4 (GPT-5.6 Terra) and 0.179.0 (GPT-6.3 Astra at `max`). An old Codex lists only old models, so updating Codex can be what makes a newer one available.
 
 ## 0.1.0-beta.19
 
