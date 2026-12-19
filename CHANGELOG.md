@@ -2,6 +2,21 @@
 
 All notable changes to this CLI are recorded here. The format is loosely Keep a Changelog; we add structure once the release cadence demands it.
 
+## 0.1.0-beta.20
+
+### Added
+
+- **Codex runs the model the app asks for.** A `gpt-*` model id on a `/v1/messages` request is passed to `codex exec -m`, with the optional `reasoning_effort` as `-c model_reasoning_effort=`. Both apply to that run only: `~/.codex/config.toml` is never changed. Any other model id leaves Codex on its configured model, as before. (#16, proposition-app#735)
+- **The handshake reports the models Codex can run** for the signed-in account (`providers.codex.models`, from `codex debug models`). It is omitted when Codex cannot say. Codex refuses any id outside this list, so the app chooses from it.
+- **`provider` on a request** (`claude` or `codex`) runs it on that CLI when both are installed. (#16)
+- **`model` on the closing `message_delta`**: the model Claude Code reports it ran. (#29)
+
+### Fixed
+
+- **A Codex failure now says why.** Codex reports a refused model on stdout and leaves stderr with "Reading prompt from stdin...", which is what the app used to show.
+
+Verified against the real `codex` binary (codex-cli 0.144.4).
+
 ## 0.1.0-beta.19
 
 ### Added

@@ -36,6 +36,11 @@ const MessagesRequestSchema = z.object({
       max_fetches: z.number().int().nonnegative().optional(),
     })
     .optional(),
+  // proposition-app#735: both optional and additive.
+  reasoning_effort: z.string().optional(),
+  // Which installed CLI runs this (#16). Needed only when the model id does not
+  // say, i.e. Codex on its own configured model with Claude Code also installed.
+  provider: z.enum(["claude", "codex"]).optional(),
 });
 
 export type MessagesRequest = z.infer<typeof MessagesRequestSchema>;
@@ -43,7 +48,7 @@ export type MessagesRequest = z.infer<typeof MessagesRequestSchema>;
 export interface MessagesDeps {
   // May be async: routing the generic "subscription" model now awaits CLI
   // install-detection (#14), so the picker can return a Promise.
-  pickProvider: (model: string) => Provider | Promise<Provider>;
+  pickProvider: (model: string, providerId?: string) => Provider | Promise<Provider>;
 }
 
 function errorEventBytes(err: ClassifiedError): Uint8Array {
@@ -110,7 +115,7 @@ export function makeMessagesHandler(deps: MessagesDeps) {
         // Pick the provider inside the stream so a routing failure (e.g. no CLI
         // installed, #14) surfaces as an SSE error event the browser can read,
         // rather than an unhandled rejection or a crash into a missing binary.
-        const provider = await deps.pickProvider(request.model);
+        const provider = await deps.pickProvider(request.model, request.provider);
         providerName = provider.name;
         for await (const event of provider.stream(request)) {
           await writer.write(encodeAnthropicSSE(event));

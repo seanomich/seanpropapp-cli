@@ -7,6 +7,7 @@ import {
   type AnthropicSSEEvent,
   type Provider,
   type ProviderDetectResult,
+  type ProviderModel,
 } from "./base.js";
 import { runCapture, which } from "./detect-util.js";
 
@@ -52,12 +53,17 @@ export function buildCodexPrompt(req: AnthropicLikeRequest): string {
  * sandbox (the bridge generates text, it must never execute model-proposed
  * shell commands), and no persisted session files.
  *
- * We deliberately do NOT pass `-m`: the SeanPropApp bridge sends the generic
- * `subscription` pseudo-model (and our tier names), none of which are real
- * Codex models, so we let Codex use the user's configured default. Bridge-driven
- * model selection is tracked in #16.
+ * A `gpt-*` model id and a known reasoning effort are passed for this run only;
+ * they override the user's `~/.codex/config.toml` without changing it. Any other
+ * model (the generic `subscription`, a tier name) is not a Codex model, so Codex
+ * uses the user's configured default. Both values are checked against a strict
+ * pattern because they arrive over HTTP and `-c` takes TOML.
  */
-export function buildCodexExecArgs(): string[] {
+export function buildCodexExecArgs(
+  request: Pick<AnthropicLikeRequest, "model" | "reasoning_effort"> = { model: "" },
+): string[] {
+  const model = /^gpt-[a-z0-9][a-z0-9.-]{0,60}$/.test(request.model) ? request.model : null;
+  const effort = EFFORTS.has(request.reasoning_effort ?? "") ? request.reasoning_effort : null;
   return [
     "exec",
     "--json",
@@ -65,7 +71,60 @@ export function buildCodexExecArgs(): string[] {
     "--sandbox",
     "read-only",
     "--ephemeral",
+    ...(model ? ["-m", model] : []),
+    ...(model && effort ? ["-c", `model_reasoning_effort=${effort}`] : []),
   ];
+}
+
+const EFFORTS: ReadonlySet<string> = new Set(["minimal", "low", "medium", "high", "xhigh", "max"]);
+
+/**
+ * The models in `codex debug models` output, or undefined when it is not a list.
+ *
+ * Entries Codex marks `hide` are kept: hidden means "not in the picker". Measured on
+ * codex-cli 0.144.4 with a Plus login: `gpt-5.6-sol` is hidden and runs, while an id
+ * that is not listed at all is refused ("not supported when using Codex with a
+ * ChatGPT account").
+ */
+export function parseCodexModels(stdout: string): ProviderModel[] | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch {
+    return undefined;
+  }
+  const list = (parsed as { models?: unknown } | null)?.models;
+  if (!Array.isArray(list)) return undefined;
+  const out: ProviderModel[] = [];
+  for (const raw of list) {
+    const m = raw as { slug?: unknown; supported_reasoning_levels?: unknown } | null;
+    if (typeof m?.slug !== "string" || !/^gpt-\d/.test(m.slug)) continue;
+    const levels = Array.isArray(m.supported_reasoning_levels) ? m.supported_reasoning_levels : [];
+    out.push({
+      id: m.slug,
+      efforts: levels
+        .map((l) => (l as { effort?: unknown } | null)?.effort)
+        .filter((e): e is string => typeof e === "string"),
+    });
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+/**
+ * What Codex said went wrong, from a JSONL event. Codex reports a refused model on
+ * stdout, with the provider's JSON error as a string inside the event, and leaves
+ * stderr with only "Reading prompt from stdin...".
+ */
+export function errorTextFromEvent(evt: unknown): string | null {
+  const e = evt as { type?: string; message?: unknown; error?: { message?: unknown } } | null;
+  const raw = e?.type === "error" ? e.message : e?.type === "turn.failed" ? e.error?.message : null;
+  if (typeof raw !== "string") return null;
+  try {
+    const inner = (JSON.parse(raw) as { error?: { message?: unknown } } | null)?.error?.message;
+    return typeof inner === "string" ? inner : raw;
+  } catch {
+    return raw;
+  }
 }
 
 const AUTH_PATTERNS: RegExp[] = [
@@ -134,6 +193,17 @@ export class CodexProvider implements Provider {
     return { installed: true, binary, version: version || undefined };
   }
 
+  /**
+   * Never throws and never takes longer than the timeout: the handshake waits for
+   * it. Codex answers from its own cache, and refreshes that itself when stale.
+   */
+  async listModels(): Promise<ProviderModel[] | undefined> {
+    const binary = await this.deps.whichFn(this.deps.binaryName);
+    if (!binary) return undefined;
+    const run = await this.deps.runCaptureFn(binary, ["debug", "models"], { timeoutMs: 2500 });
+    return run.code === 0 ? parseCodexModels(run.stdout) : undefined;
+  }
+
   async *stream(
     request: AnthropicLikeRequest,
     signal?: AbortSignal,
@@ -147,7 +217,7 @@ export class CodexProvider implements Provider {
     }
 
     const prompt = buildCodexPrompt(request);
-    const child = this.deps.spawnFn(detected.binary, buildCodexExecArgs(), {
+    const child = this.deps.spawnFn(detected.binary, buildCodexExecArgs(request), {
       stdio: ["pipe", "pipe", "pipe"],
     });
 
@@ -176,6 +246,7 @@ export class CodexProvider implements Provider {
 
     let outputTokens = 0;
     let rawForClassify = "";
+    let reported = "";
     // Mitigation 2 (see rate-limit-detect.ts): rawForClassify accumulates the
     // agent's own text, so it is only a trustworthy refusal signal before any
     // real output has been emitted.
@@ -196,6 +267,7 @@ export class CodexProvider implements Provider {
         } catch {
           return; // not a JSON line (banner / partial); ignore
         }
+        reported = errorTextFromEvent(evt) ?? reported;
         const text = agentTextFromEvent(evt);
         if (text) {
           emittedChars += text.length;
@@ -254,7 +326,7 @@ export class CodexProvider implements Provider {
           );
         }
         throw new ClassifiedError(
-          `Codex CLI exited with code ${exitCode}: ${stderr.slice(0, 500)}`,
+          `Codex CLI exited with code ${exitCode}: ${(reported || stderr).slice(0, 500)}`,
           { category: "cli_crashed", provider: this.name },
         );
       }

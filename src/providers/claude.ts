@@ -369,6 +369,7 @@ export class ClaudeProvider implements Provider {
             output_tokens: researchState.final.outputTokens,
             input_tokens: researchState.final.inputTokens,
           },
+          ...(researchState.final.model ? { model: researchState.final.model } : {}),
         };
         yield { type: "message_stop" };
         return;
@@ -380,6 +381,7 @@ export class ClaudeProvider implements Provider {
         usage: plain
           ? { output_tokens: plain.outputTokens, input_tokens: plain.inputTokens }
           : { output_tokens: 0 },
+        ...(plain?.model ? { model: plain.model } : {}),
       };
       yield { type: "message_stop" };
     } finally {

@@ -86,6 +86,7 @@ export interface ResearchParseState {
     isError: boolean;
     outputTokens: number;
     inputTokens: number;
+    model?: string;
   } | null;
 }
 
@@ -197,6 +198,7 @@ export function translateResearchEvent(
       isError: e.is_error === true,
       outputTokens: total?.output ?? e.usage?.output_tokens ?? 0,
       inputTokens: total?.input ?? e.usage?.input_tokens ?? 0,
+      model: mainModel(e.modelUsage),
     };
   }
   return out;
@@ -227,8 +229,26 @@ export function totalUsage(modelUsage: unknown): { input: number; output: number
   return seen ? { input, output } : null;
 }
 
+/**
+ * The model that wrote the answer: the one with the most output in `modelUsage`,
+ * which also lists small helper models Claude Code uses on the side (#29).
+ */
+export function mainModel(modelUsage: unknown): string | undefined {
+  if (!modelUsage || typeof modelUsage !== "object") return undefined;
+  let best: { id: string; out: number } | undefined;
+  for (const [key, m] of Object.entries(modelUsage as Record<string, unknown>)) {
+    const u = m as { outputTokens?: unknown; canonicalModel?: unknown } | null;
+    const out = typeof u?.outputTokens === "number" ? u.outputTokens : 0;
+    // The key can carry a context-window suffix ("claude-opus-5-5[1m]").
+    const id = typeof u?.canonicalModel === "string" ? u.canonicalModel : key.replace(/\[.*$/, "");
+    if (!best || out > best.out) best = { id, out };
+  }
+  return best?.id;
+}
+
 /** What one `claude --print --output-format json` run reported. */
 export interface PlainResult {
+  model?: string;
   text: string;
   isError: boolean;
   inputTokens: number;
@@ -271,6 +291,7 @@ export function parsePlainResult(stdout: string): PlainResult | null {
   const total = totalUsage(e.modelUsage);
   const num = (v: unknown) => (typeof v === "number" ? v : 0);
   return {
+    model: mainModel(e.modelUsage),
     text: e.result,
     isError: e.is_error === true,
     // As on the research path: `modelUsage` is the run's real total (it counts

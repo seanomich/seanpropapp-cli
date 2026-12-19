@@ -38,7 +38,10 @@ export function makeHandshakeHandler(deps: HandshakeDeps) {
   return async (c: Context) => {
     const entries = await Promise.all(
       [...deps.providers.entries()].map(
-        async ([id, p]) => [id, await p.detect()] as const,
+        async ([id, p]) => {
+          const [found, models] = await Promise.all([p.detect(), p.listModels?.()]);
+          return [id, found.installed && models ? { ...found, models } : found] as const;
+        },
       ),
     );
     const body: HandshakeResponse = {
