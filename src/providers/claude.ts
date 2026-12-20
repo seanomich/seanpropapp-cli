@@ -245,7 +245,7 @@ export class ClaudeProvider implements Provider {
 
     try {
       let totalOut = "";
-      const researchState = newResearchParseState();
+      const researchState = newResearchParseState(cliModel);
       if (research && child.stdout) {
         const lines = new LineBuffer();
         const translate = (line: string): AnthropicSSEEvent[] => {
@@ -302,7 +302,7 @@ export class ClaudeProvider implements Provider {
       const stderr = stderrChunks.join("");
       // Null when stdout is not the JSON result (an older CLI, or a crash that
       // printed plain text): stdout is then the text, as before.
-      const plain = research ? null : parsePlainResult(totalOut);
+      const plain = research ? null : parsePlainResult(totalOut, cliModel);
       // stream-json reports a failed run in its `result` event, and a run that
       // produced no `result` at all did not finish, whatever the exit code says.
       const researchFailed =
@@ -369,6 +369,7 @@ export class ClaudeProvider implements Provider {
             output_tokens: researchState.final.outputTokens,
             input_tokens: researchState.final.inputTokens,
           },
+          ...(researchState.final.model ? { model: researchState.final.model } : {}),
         };
         yield { type: "message_stop" };
         return;
@@ -380,6 +381,7 @@ export class ClaudeProvider implements Provider {
         usage: plain
           ? { output_tokens: plain.outputTokens, input_tokens: plain.inputTokens }
           : { output_tokens: 0 },
+        ...(plain?.model ? { model: plain.model } : {}),
       };
       yield { type: "message_stop" };
     } finally {

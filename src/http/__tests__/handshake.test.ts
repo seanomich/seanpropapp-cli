@@ -103,4 +103,17 @@ describe("handshake", () => {
     const res = await app.request("/v1/handshake");
     expect(res.status).toBe(401);
   });
+
+  it("reports the models a CLI lists, and omits them when it has no list", async () => {
+    const codex: Provider = { ...fakeProvider("codex", true), listModels: async () => [{ id: "gpt-5.6-sol", efforts: ["high"] }] };
+    const old: Provider = { ...fakeProvider("codex", true), listModels: async () => undefined };
+    const read = async (p: Provider) => {
+      const app = createApp({ token: "tok", providers: { claude: fakeProvider("claude", true), codex: p } });
+      const res = await app.request("/v1/handshake", { headers: { Authorization: "Bearer tok" } });
+      return ((await res.json()) as { providers: Record<string, { models?: unknown }> }).providers;
+    };
+    expect((await read(codex)).codex!.models).toEqual([{ id: "gpt-5.6-sol", efforts: ["high"] }]);
+    expect((await read(old)).codex).not.toHaveProperty("models");
+    expect((await read(codex)).claude).not.toHaveProperty("models");
+  });
 });

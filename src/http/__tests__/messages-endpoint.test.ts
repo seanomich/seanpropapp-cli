@@ -221,6 +221,16 @@ describe("/v1/messages", () => {
     expect(text).not.toContain("FROM_CODEX");
   });
 
+  it("runs on the CLI the user chose when both are installed, and rejects an unknown one (#16)", async () => {
+    const say = (t: string): AnthropicSSEEvent[] => [
+      { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: t } },
+      { type: "message_stop" },
+    ];
+    const app = appWith(detectableProvider("claude", true, say("FROM_CLAUDE")), detectableProvider("codex", true, say("FROM_CODEX")));
+    expect(await (await post(app, { ...sub(), provider: "codex" })).text()).toContain("FROM_CODEX");
+    expect((await post(app, { ...sub(), provider: "bash" })).status).toBe(400);
+  });
+
   it("REGRESSION (#14): generic 'subscription' with NO CLI installed emits a vendor-neutral error, not a Claude crash", async () => {
     const claude = detectableProvider("claude", false, []);
     const codex = detectableProvider("codex", false, []);

@@ -28,6 +28,8 @@ export interface AnthropicLikeRequest {
    * per-tool call cap to enforce them with.
    */
   research?: { max_searches?: number; max_fetches?: number };
+  /** Reasoning effort for a provider that takes one per run (Codex). */
+  reasoning_effort?: string;
 }
 
 /** Anthropic server-tool blocks the bridge re-emits for a research run. */
@@ -63,6 +65,8 @@ export type AnthropicSSEEvent =
       type: "message_delta";
       delta: { stop_reason: string | null };
       usage?: { output_tokens: number; input_tokens?: number };
+      /** ADDITIVE (#29): the model the CLI reports it ran, when it says. */
+      model?: string;
     }
   | { type: "message_stop" }
   | {
@@ -88,11 +92,24 @@ export interface ProviderDetectResult {
   binary?: string;
   version?: string;
   reason?: string;
+  /**
+   * The models this account can run, newest information the CLI has. Absent when
+   * the CLI has no list or it could not be read, which is not "no models".
+   */
+  models?: ProviderModel[];
+}
+
+export interface ProviderModel {
+  id: string;
+  /** Reasoning efforts the model accepts; empty when the CLI does not say. */
+  efforts: string[];
 }
 
 export interface Provider {
   readonly name: string;
   detect(): Promise<ProviderDetectResult>;
+  /** The models this account can run, where the CLI can say. Never throws. */
+  listModels?(): Promise<ProviderModel[] | undefined>;
   stream(
     request: AnthropicLikeRequest,
     signal?: AbortSignal,

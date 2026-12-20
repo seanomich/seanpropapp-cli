@@ -410,7 +410,7 @@ describe("claude provider — stream()", () => {
     it("parsePlainResult reads the real success: the answer, and input that counts the cached tokens", () => {
       const r = parsePlainResult(fixture("success"));
       // usage.input_tokens alone is 9; the run consumed 9 + 14,976 cache creation.
-      expect(r).toEqual({ text: "pong", isError: false, inputTokens: 14985, outputTokens: 45 });
+      expect(r).toEqual({ model: "claude-haiku-4-5", text: "pong", isError: false, inputTokens: 14985, outputTokens: 45 });
     });
 
     it("parsePlainResult reads the real failure as an error with the CLI's explanation", () => {

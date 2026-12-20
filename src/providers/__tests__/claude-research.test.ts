@@ -5,7 +5,8 @@ import {
   researchArgs,
   searchHits,
   translateResearchEvent,
-} from "../claude-research.js";
+  mainModel,
+ } from "../claude-research.js";
 import { ClaudeProvider } from "../claude.js";
 import { ClassifiedError, type AnthropicSSEEvent } from "../base.js";
 import { FakeChildProcess } from "./test-helpers.js";
@@ -188,7 +189,7 @@ describe("claude research — translateResearchEvent", () => {
       },
       state,
     );
-    expect(state.final).toMatchObject({ inputTokens: 16460, outputTokens: 952 });
+    expect(state.final).toMatchObject({ inputTokens: 16460, outputTokens: 952, model: "claude-haiku-4-5-20251001" });
   });
 
   it("ignores system, thinking and rate-limit events, and malformed input", () => {
@@ -348,5 +349,24 @@ describe("claude provider — research run", () => {
     );
     expect(error?.category).toBe("cli_crashed");
     expect(error?.message).toContain("issue with the selected model");
+  });
+});
+
+describe("mainModel (#29)", () => {
+  it("names the model that wrote the answer, not a helper, without the context suffix", () => {
+    expect(
+      mainModel({
+        "claude-haiku-5-5": { inputTokens: 900, outputTokens: 12 },
+        "claude-opus-5-5[1m]": { inputTokens: 3, outputTokens: 4000 },
+      }),
+    ).toBe("claude-opus-5-5");
+    expect(mainModel({ opus: { outputTokens: 1, canonicalModel: "claude-opus-5-5" } })).toBe("claude-opus-5-5");
+    // A research run: the page reader wrote more than the answer.
+    const research = { "claude-haiku-5-5": { outputTokens: 9000 }, "claude-opus-5-5": { outputTokens: 2000 } };
+    expect(mainModel(research, "claude-opus-5-5")).toBe("claude-opus-5-5");
+    expect(mainModel(research, "opus")).toBe("claude-opus-5-5");
+    expect(mainModel(research, "claude-fable-5-2")).toBe("claude-haiku-5-5");
+    expect(mainModel(undefined)).toBeUndefined();
+    expect(mainModel({})).toBeUndefined();
   });
 });

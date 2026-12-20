@@ -4,6 +4,7 @@ import {
   buildCodexPrompt,
   buildCodexExecArgs,
   agentTextFromEvent,
+  parseCodexModels,
 } from "../codex.js";
 import { ClassifiedError, type AnthropicSSEEvent } from "../base.js";
 import { FakeChildProcess } from "./test-helpers.js";
@@ -59,10 +60,23 @@ describe("codex provider — buildCodexExecArgs", () => {
     expect(args).toContain("--json");
     expect(args).toContain("--skip-git-repo-check");
     expect(args.join(" ")).toContain("--sandbox read-only");
-    // No -m: the bridge sends the generic 'subscription' model; Codex uses the
-    // user's configured default (bridge-driven model selection is #16).
-    expect(args).not.toContain("-m");
     expect(args).not.toContain("--json-input"); // the old, broken flag
+  });
+
+  it("passes a gpt-* model and a known effort, for this run only", () => {
+    expect(buildCodexExecArgs({ model: "gpt-5.6-sol", reasoning_effort: "high" }).slice(-4)).toEqual([
+      "-m", "gpt-5.6-sol", "-c", "model_reasoning_effort=high",
+    ]);
+    expect(buildCodexExecArgs({ model: "gpt-5.6-sol" }).slice(-2)).toEqual(["-m", "gpt-5.6-sol"]);
+  });
+
+  it("leaves Codex on its configured model for anything else", () => {
+    const plain = buildCodexExecArgs();
+    for (const model of ["subscription", "opus", "claude-opus-5-5", "gpt-5 -c x=1", "gpt-5.6-sol\n", "--oss"]) {
+      expect(buildCodexExecArgs({ model, reasoning_effort: "high" })).toEqual(plain);
+    }
+    // An unknown effort is dropped: `-c` takes TOML, so nothing unchecked reaches it.
+    expect(buildCodexExecArgs({ model: "gpt-5.6-sol", reasoning_effort: 'low"\nsandbox_mode="x' })).not.toContain("-c");
   });
 });
 
@@ -220,5 +234,52 @@ describe("codex provider — stream()", () => {
       }).stream({ model: "subscription", messages: [{ role: "user", content: "hi" }] }),
     );
     expect(error?.category).toBe("auth_required");
+  });
+});
+
+// Shapes recorded from codex-cli 0.144.4 on a Plus login, 2026-12-19.
+describe("codex provider: models (#16, proposition-app#735)", () => {
+  const LISTED = JSON.stringify({
+    models: [
+      { slug: "gpt-reserve", visibility: "hide", supported_reasoning_levels: [{ effort: "low" }] },
+      { slug: "gpt-5.6-sol", visibility: "hide", supported_reasoning_levels: [{ effort: "low" }, { effort: "high" }] },
+      { slug: "gpt-5.6-luna", visibility: "list" },
+      { slug: "codex-auto-review", visibility: "hide" },
+      null,
+    ],
+  });
+  const withRun = (code: number | null, stdout: string) =>
+    new CodexProvider({ whichFn: async () => "/bin/codex", runCaptureFn: async () => ({ code, stdout, stderr: "" }) });
+
+  it("lists hidden models too, because they run, and skips ids that are not a version", async () => {
+    expect(await withRun(0, LISTED).listModels()).toEqual([
+      { id: "gpt-5.6-sol", efforts: ["low", "high"] },
+      { id: "gpt-5.6-luna", efforts: [] },
+    ]);
+  });
+
+  it("reports no list, rather than an empty one, when it cannot be read", async () => {
+    expect(await withRun(2, "error: unrecognized subcommand 'debug'").listModels()).toBeUndefined();
+    expect(await withRun(null, LISTED).listModels()).toBeUndefined();
+    for (const bad of ["", "{}", "[]", '{"models":[]}']) expect(parseCodexModels(bad)).toBeUndefined();
+  });
+
+  it("carries the provider's own words when a model is refused", async () => {
+    const said = "The 'gpt-5.5' model is not supported when using Codex with a ChatGPT account.";
+    const inner = JSON.stringify({ type: "error", status: 400, error: { type: "invalid_request_error", message: said, code: "model_not_found" } });
+    const child = new FakeChildProcess({
+      stdoutChunks: [JSON.stringify({ type: "error", message: inner }) + "\n", JSON.stringify({ type: "turn.failed", error: { message: inner } }) + "\n"],
+      stderrChunks: ["Reading prompt from stdin...\n"],
+      exitCode: 1,
+    } as never);
+    const provider = new CodexProvider({
+      whichFn: async () => "/bin/codex",
+      runCaptureFn: async () => ({ code: 0, stdout: "codex-cli 0.144.4", stderr: "" }),
+      spawnFn: (() => child) as never,
+    });
+    const run = async () => {
+      for await (const _ of provider.stream({ model: "gpt-5.5", messages: [{ role: "user", content: "hi" }] })) void _;
+    };
+    await expect(run()).rejects.toMatchObject({ category: "cli_crashed", message: "Codex CLI exited with code 1: " + said });
   });
 });

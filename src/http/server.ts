@@ -65,7 +65,11 @@ export function createApp(opts: StartServerOptions) {
     return installedCache;
   }
 
-  async function pickProviderForModel(model: string): Promise<Provider> {
+  async function pickProviderForModel(model: string, providerId?: string): Promise<Provider> {
+    // The user's choice of CLI (#16). Absent on older apps. A CLI they chose and
+    // then removed fails as "not installed" rather than running another vendor.
+    const chosen = providerId ? providers.get(providerId) : undefined;
+    if (chosen) return chosen;
     // Explicit model prefix (claude-* / gpt-* / gemini-*) routes directly.
     const explicit = descriptorForModel(model);
     if (explicit) {
