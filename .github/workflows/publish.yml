@@ -123,11 +123,23 @@ jobs:
           # attestation would be a real, silent trust regression. So the source
           # of truth is the registry: verify the version is live WITH a
           # provenance attestation, and only then call it a success.
+          #
+          # npm accepts a publish before it serves it ("Your package is being
+          # processed and may take a few minutes"). beta.17 to beta.20 took 75 to
+          # 187 seconds to appear, and the old 30-second wait failed all four good
+          # releases. Poll for up to 10 minutes and stop as soon as the version,
+          # and the `latest` tag when we set it, are live.
           pred=""
-          for _ in 1 2 3 4 5 6; do
-            pred=$(npm view "@seanpropapp/cli@${version}" dist.attestations.provenance.predicateType 2>/dev/null || true)
-            [ -n "$pred" ] && break
-            sleep 5
+          live_latest=""
+          deadline=$((SECONDS + 600))
+          while :; do
+            pred=$(npm view "@seanpropapp/cli@${version}" dist.attestations.provenance.predicateType --prefer-online 2>/dev/null || true)
+            live_latest=$(npm view "@seanpropapp/cli" dist-tags.latest --prefer-online 2>/dev/null || true)
+            if [ -n "$pred" ] && { [ "$dist_tag" != "latest" ] || [ "$live_latest" = "$version" ]; }; then
+              break
+            fi
+            [ "$SECONDS" -ge "$deadline" ] && break
+            sleep 10
           done
           if [ -n "$pred" ]; then
             echo "::notice::${version} is published WITH provenance (${pred}); npm publish exit was ${pub_exit}."
@@ -143,7 +155,6 @@ jobs:
             # than trusting the flags. Same reasoning as the provenance check
             # above: the flag is the intent, the registry is the outcome. This
             # is the check that would have caught `@latest` serving beta.14.
-            live_latest=$(npm view "@seanpropapp/cli" dist-tags.latest 2>/dev/null || true)
             if [ "$dist_tag" = "latest" ] && [ "$live_latest" != "$version" ]; then
               echo "::error::Published ${version} to 'latest' but the registry still serves ${live_latest}. Users running the documented 'npx @seanpropapp/cli@latest' would get the wrong build." >&2
               exit 1
@@ -155,5 +166,5 @@ jobs:
             echo "::notice::'latest' -> ${live_latest}; ${version} published to '${dist_tag}'."
             exit 0
           fi
-          echo "::error::${version} has NO provenance attestation on npm (npm publish exit ${pub_exit}). Failing the release." >&2
+          echo "::error::${version} has NO provenance attestation on npm after 10 minutes (npm publish exit ${pub_exit}). Failing the release." >&2
           exit 1
